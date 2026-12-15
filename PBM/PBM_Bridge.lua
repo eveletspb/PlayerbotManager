@@ -138,6 +138,25 @@ function PBM.BridgeSend(opcode, payload, token, callback, onTimeout, timeoutSeco
     return true, token
 end
 
+-- One logical invite, even when the names need several 255-byte addon messages.
+function PBM.BridgeInviteRaid(names)
+    if not PBM.BridgeHasCapability("BOT_CONNECT_BATCH_V1") or #names < 1 or #names > 39 then return false end
+    local token = "pctl" .. NextToken()
+    local index = 1
+    while index <= #names do
+        local part = table.concat({"BOT_CONNECT_BATCH", token, index - 1, #names}, "~")
+        local first = index
+        while index <= #names do
+            local nextPart = part .. "~" .. UrlEncode(names[index])
+            if #nextPart > 246 then break end -- MBOT + tab + RUN~ take nine bytes.
+            part = nextPart
+            index = index + 1
+        end
+        if index == first or not PBM.BridgeSend("RUN", part, token) then return false end
+    end
+    return token
+end
+
 function PBM.BridgeSendRaidAttunements(action, code)
     if not PBM.BridgeHasCapability("RAID_ATTUNEMENTS_V1") then return false end
     if action == "list" then return PBM.BridgeSend("GET", "RAID_ATTUNEMENTS") end

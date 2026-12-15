@@ -159,6 +159,11 @@ function PBM.PanelReply(opcode, payload)
     end
     local token = payload:match("pctl%d+%-%d+")
     if not token then return false end
+    local invite = PBM.State.activeInviteFrame
+    if invite and invite.batchToken == token and opcode == "ERR" then
+        invite.finish("Invite Raid failed: " .. (payload:match("([^~]+)$") or "ERR"))
+        return true
+    end
     local button = pending[token]
     if button then
         pending[token] = nil

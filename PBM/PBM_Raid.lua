@@ -1842,148 +1842,99 @@ function PBM.BuildRaidFrame(parent, fl)
     inviteBtn:SetScript("OnLeave",function() GameTooltip:Hide() end)
 
     inviteBtn:SetScript("OnClick",function()
+        if PBM.State.activeInviteFrame then return end
         local roster, size = PBM.GetCurrentRoster()
-        -- Collect non-empty names (exclude self)
-        local names = {}
-        local nameClasses = {}
-        local selfName  = UnitName("player")
-        local selfLower = selfName and selfName:lower() or ""
-        for i=1,size do
-            local r = roster[i]
-            if r and r.name and r.name ~= "" and r.name:lower() ~= selfLower then
-                names[#names+1] = r.name
-                nameClasses[r.name] = r.cls
+        local names, wanted = {}, {}
+        local selfName = UnitName("player"):lower()
+        wanted[selfName] = true
+        for i = 1, size do
+            local name = roster[i] and roster[i].name
+            if name and name ~= "" and not wanted[name:lower()] then
+                wanted[name:lower()] = true
+                names[#names+1] = name
             end
         end
-        if #names == 0 then
-            LichborneOutput("|cffC69B3APBM:|r No players in this roster.",1,0.5,0.5)
-            return
+        local function status(message)
+            LichborneOutput("|cffC69B3APBM:|r " .. message, 1, 0.85, 0)
+            if LichborneAddStatus then LichborneAddStatus:SetText(message) end
         end
-        local function GetClassHex(name)
-            local cls = nameClasses[name]
-            local c = cls and PBM.CLASS_COLORS[cls]
-            if c then return string.format("|cff%02x%02x%02x", math.floor(c.r*255), math.floor(c.g*255), math.floor(c.b*255)) end
-            return "|cffffff88"
+        if #names == 0 then return status("No players in this roster.") end
+        if #names > 39 then return status("The raid needs a slot for you. Select at most 39 bots.") end
+        if not PBM.BridgeHasCapability("BOT_CONNECT_BATCH_V1") then
+            return status("Invite Raid requires BOT_CONNECT_BATCH_V1 on the server.")
         end
 
-        local totalCount = #names + 1  -- +1 for self
+        local function members()
+            local online = {}
+            local raid = GetNumRaidMembers()
+            local prefix = raid > 0 and "raid" or "party"
+            local extra = false
+            for i = 1, raid > 0 and raid or GetNumPartyMembers() do
+                local unit = prefix .. i
+                local name = UnitName(unit)
+                if name then
+                    if not wanted[name:lower()] then extra = true end
+                    if UnitIsConnected(unit) then online[name:lower()] = true end
+                end
+            end
+            return online, extra
+        end
+
+        local frame = CreateFrame("Frame")
+        PBM.State.activeInviteFrame = frame
         PBM.SetInviteActive(true)
-        LichborneOutput("|cffC69B3APBM:|r Starting invite for "..totalCount.." players...",1,0.85,0)
-        LichborneOutput("|cffC69B3APBM:|r Invite transport: |cffffcc00playerbots chat queue|r (bridge batch invite is not used).",1,0.85,0)
-        if LichborneAddStatus then LichborneAddStatus:SetText("|cffff9900Logging out all bots...") end
-
-        -- Always kick everyone and start fresh so we get a clean group/raid.
-        local inviteFrame = CreateFrame("Frame")
-        PBM.State.activeInviteFrame = inviteFrame
-        local function InviteIsActive() return not inviteFrame.cancelled end
-        PBM.SendChatMessage(".playerbots bot remove *", "SAY", nil, nil, InviteIsActive)
-
-        local inviteIndex = 1
-        local waitTime = 0
-        local phase = "queue_wait"
-        local retryNames
-        local function WaitForCommands(nextPhase)
-            phase = "queue_wait"
-            PBM.AfterChatQueue(function()
-                if not InviteIsActive() then return end
-                waitTime = 0
-                phase = nextPhase
+        PBM.UpdateInviteButtons()
+        local function finish(message)
+            frame:SetScript("OnUpdate", nil)
+            frame.finish = nil
+            PBM.State.activeInviteFrame = nil
+            PBM.SetInviteActive(false)
+            PBM.UpdateInviteButtons()
+            status(message)
+        end
+        frame.finish = finish
+        local function invite()
+            frame.batchToken = PBM.BridgeInviteRaid(names)
+            if not frame.batchToken then return finish("Could not send raid invite.") end
+            status("Inviting " .. #names .. " bots...")
+            local elapsed, check = 0, 0
+            frame:SetScript("OnUpdate", function(_, dt)
+                elapsed, check = elapsed + dt, check + dt
+                if check < 0.25 then return end
+                check = 0
+                local online, extra = members()
+                local missing = {}
+                for _, name in ipairs(names) do
+                    if not online[name:lower()] then missing[#missing+1] = name end
+                end
+                if #missing == 0 and not extra then
+                    finish("|cff44ff44All " .. (#names + 1) .. " players online in group.|r")
+                elseif elapsed >= 15 then
+                    finish(extra and "Group differs from the saved roster." or "Missing or offline: " .. table.concat(missing, ", "))
+                end
             end)
         end
-        WaitForCommands("logout_wait")
-        local reinviteSubPhase = "remove"
-        local verifyDelay = 3
 
-        PBM.UpdateInviteButtons()
-        inviteFrame:SetScript("OnUpdate",function(_, elapsed)
-            waitTime = waitTime + elapsed
-
-            if phase == "logout_wait" then
-                if waitTime < 1.5 then return end
-                waitTime = 0
-                LeaveParty()
-                phase = "leave_wait"
-                LichborneOutput("|cffC69B3APBM:|r Bots removed, leaving party...",1,0.85,0)
-                if LichborneAddStatus then LichborneAddStatus:SetText("|cffff9900Leaving party, then inviting...") end
-
-            elseif phase == "leave_wait" then
-                if waitTime < 1.0 then return end
-                waitTime = 0
-                phase = "batch_invite"
-                LichborneOutput("|cffC69B3APBM:|r Bots cleared, starting invites...",1,0.85,0)
-                if LichborneAddStatus then LichborneAddStatus:SetText("|cffff9900Inviting "..totalCount.." players...") end
-
-            elseif phase == "batch_invite" then
-                QueueBotAdds(names, GetClassHex, "Inviting", InviteIsActive)
-                WaitForCommands("verify_wait")
-            elseif phase == "verify_wait" then
-                if waitTime < verifyDelay then return end
-                -- Detect whether WoW put us in a raid or a party and use the right API
-                local inGroup = {}
-                local numRaid = GetNumRaidMembers()
-                if numRaid > 0 then
-                    for i = 1, numRaid do
-                        local rname = UnitName("raid"..i)
-                        if rname then inGroup[rname:lower()] = true end
-                    end
-                else
-                    for i = 1, GetNumPartyMembers() do
-                        local rname = UnitName("party"..i)
-                        if rname then inGroup[rname:lower()] = true end
-                    end
+        -- Preserve a matching partial raid. Only clear an unrelated roster before rebuilding.
+        local _, extra = members()
+        if not extra then return invite() end
+        status("Clearing the previous group...")
+        PBM.SendChatMessage(".playerbots bot remove *", "SAY", nil, nil, function() return not frame.cancelled end)
+        PBM.AfterChatQueue(function()
+            if frame.cancelled then return end
+            local elapsed, leaving = 0, false
+            frame:SetScript("OnUpdate", function(_, dt)
+                elapsed = elapsed + dt
+                if elapsed < 1.5 then return end
+                if GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 then
+                    invite()
+                elseif not leaving then
+                    leaving = true
+                    LeaveParty()
+                elseif elapsed > 6 then
+                    finish("Could not leave the previous group.")
                 end
-                local selfName2 = UnitName("player")
-                if selfName2 then inGroup[selfName2:lower()] = true end
-                local missing = {}
-                for _, pname in ipairs(names) do
-                    if not inGroup[pname:lower()] then
-                        missing[#missing+1] = pname
-                    end
-                end
-                if #missing == 0 or retryNames then
-                    local result
-                    if #missing == 0 then
-                        result = "|cff44ff44All "..totalCount.." players confirmed in group.|r"
-                    else
-                        result = "|cffff9900Not in group: "..table.concat(missing, ", ").."|r"
-                    end
-                    LichborneOutput("|cffC69B3APBM:|r "..result,1,0.85,0)
-                    if LichborneAddStatus then LichborneAddStatus:SetText(result) end
-                    inviteFrame:SetScript("OnUpdate",nil)
-                    PBM.State.activeInviteFrame = nil
-                    PBM.SetInviteActive(false)
-                    PBM.UpdateInviteButtons()
-                    return
-                end
-                LichborneOutput("|cffC69B3APBM:|r |cffff9900"..#missing.." missed — re-inviting...|r",1,0.85,0)
-                retryNames = missing
-                inviteIndex = 1
-                phase = "reinvite"
-                waitTime = 0
-
-            elseif phase == "reinvite" then
-                if reinviteSubPhase == "remove" then
-                    if inviteIndex > #retryNames then
-                        WaitForCommands("verify_wait")
-                        return
-                    end
-                    local pname = retryNames[inviteIndex]
-                    PBM.SendChatMessage(".playerbots bot remove "..pname, "SAY", nil, nil, InviteIsActive)
-                    LichborneOutput("|cffC69B3APBM:|r Removing "..GetClassHex(pname)..pname.."|r before re-invite...",1,0.85,0)
-                    waitTime = 0
-                    reinviteSubPhase = "add"
-                    WaitForCommands("reinvite")
-
-                elseif reinviteSubPhase == "add" then
-                    if waitTime < 1.0 then return end
-                    local pname = retryNames[inviteIndex]
-                    PBM.SendChatMessage(".playerbots bot add "..pname, "SAY", nil, nil, InviteIsActive)
-                    LichborneOutput("|cffC69B3APBM:|r Re-inviting "..GetClassHex(pname)..pname.."|r...",1,0.85,0)
-                    inviteIndex = inviteIndex + 1
-                    waitTime = 0
-                    reinviteSubPhase = "remove"
-                end
-            end
+            end)
         end)
     end)
     inviteStaticAfterLoad = function() inviteBtn:Click() end
@@ -2174,19 +2125,23 @@ function PBM.BuildRaidFrame(parent, fl)
     stopInviteBtn:SetScript("OnEnter",function()
         GameTooltip:SetOwner(stopInviteBtn,"ANCHOR_TOP")
         GameTooltip:AddLine("Stop Invite",1,1,1)
-        GameTooltip:AddLine("Cancels the running invite script.",0.8,0.8,0.8)
+        local submitted = PBM.State.activeInviteFrame and PBM.State.activeInviteFrame.batchToken
+        GameTooltip:AddLine(submitted and "Stop tracking. Submitted logins will continue." or "Cancel pending invites.",0.8,0.8,0.8)
         GameTooltip:Show()
     end)
     stopInviteBtn:SetScript("OnLeave",function() GameTooltip:Hide() end)
     stopInviteBtn:SetScript("OnClick",function()
         if PBM.State.activeInviteFrame then
+            local sent = PBM.State.activeInviteFrame.batchToken
+            PBM.State.activeInviteFrame.finish = nil
             PBM.State.activeInviteFrame.cancelled = true
             PBM.State.activeInviteFrame:SetScript("OnUpdate", nil)
             PBM.State.activeInviteFrame = nil
             PBM.SetInviteActive(false)
             PBM.UpdateInviteButtons()
-            LichborneOutput("|cffC69B3APBM:|r |cffff4444Invite stopped.|r", 1, 0.85, 0)
-            if LichborneAddStatus then LichborneAddStatus:SetText("|cffff4444Invite stopped.") end
+            local message = sent and "Stopped tracking the submitted raid invite." or "Invite stopped."
+            LichborneOutput("|cffC69B3APBM:|r |cffff4444" .. message .. "|r", 1, 0.85, 0)
+            if LichborneAddStatus then LichborneAddStatus:SetText("|cffff4444" .. message) end
         end
     end)
     stopInviteBtn:Hide()

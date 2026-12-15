@@ -3,6 +3,7 @@ function CreateFrame()
     local f={scripts={}}
     function f:SetScript(key,fn) self.scripts[key]=fn end
     function f:SetBackdropColor() end
+    function f:RegisterEvent() end
     frames[#frames+1]=f
     return f
 end
@@ -34,6 +35,10 @@ function UnitName(unit) return unit=='player' and 'Owner' or 'Bot' end
 function GetNumRaidMembers() return 0 end
 function GetNumPartyMembers() return 1 end
 function GetTime() return 100 end
+function UnitIsConnected() return true end
+dofile('PBM/PBM_Bridge.lua')
+PBM.Bridge.state = 'available'
+PBM.Bridge.capabilities.BOT_CONNECT_BATCH_V1 = true
 PBM.SetInviteActive=function() end
 PBM.UpdateInviteButtons=function() end
 LichborneAddStatus={SetText=function() end}
@@ -51,23 +56,60 @@ for _, name in ipairs({'inviteBtn','inviteGroupBtn'}) do
     assert(loadstring(section(raid,'    '..name..':SetScript("OnClick",function()',ending)))()
     _G[name].scripts.OnClick()
     local active=PBM.State.activeInviteFrame
-    active.scripts.OnUpdate(active,30) -- logout command has not been sent
     assert(PBM.GetQueueSize()==2)
-    throttle.scripts.OnUpdate(throttle,1)
-    active.scripts.OnUpdate(active,1.5)
-    active.scripts.OnUpdate(active,1)
-    active.scripts.OnUpdate(active,0.1)
-    assert(PBM.GetQueueSize()>1)
-    local firstBatchSize=PBM.GetQueueSize()
-    active.scripts.OnUpdate(active,30)
-    active.scripts.OnUpdate(active,30)
-    assert(PBM.GetQueueSize()==firstBatchSize)
+    if name=='inviteGroupBtn' then
+        throttle.scripts.OnUpdate(throttle,1)
+        active.scripts.OnUpdate(active,1.5)
+        active.scripts.OnUpdate(active,1)
+        active.scripts.OnUpdate(active,0.1)
+        assert(PBM.GetQueueSize()>1)
+        local firstBatchSize=PBM.GetQueueSize()
+        active.scripts.OnUpdate(active,30)
+        active.scripts.OnUpdate(active,30)
+        assert(PBM.GetQueueSize()==firstBatchSize)
+    end
     PBM.SendChatMessage('unrelated PBM command','SAY')
     local before=#sent
     stopInviteBtn.scripts.OnClick()
     for _=1,10 do throttle.scripts.OnUpdate(throttle,1) end
     assert(#sent==before+1 and sent[#sent]=='unrelated PBM command')
 end
+-- A partial raid must not be disbanded or report offline slots as ready.
+local savedUnitName, savedParty, savedRaid = UnitName, GetNumPartyMembers, GetNumRaidMembers
+local packets, online = {}, false
+function GetNumPartyMembers() return 0 end
+function GetNumRaidMembers() return 40 end
+function UnitName(unit)
+    if unit == 'player' or unit == 'raid40' then return 'Owner' end
+    return roster[tonumber(unit:match('%d+'))].name
+end
+function UnitIsConnected(unit) return online or unit ~= 'raid1' end
+function SendAddonMessage(prefix,wire,channel)
+    assert(prefix=='MBOT' and #wire<=250 and channel=='RAID')
+    packets[#packets+1]=wire
+end
+for i=1,39 do roster[i].name='Длинноеимя'..i end
+inviteBtn.scripts.OnClick()
+assert(PBM.GetQueueSize()==0 and #packets>1)
+local count, token = 0
+for _,wire in ipairs(packets) do
+    local id,offset,chunk=wire:match('^RUN~BOT_CONNECT_BATCH~([^~]+)~(%d+)~39~(.+)$')
+    assert(id and (not token or token==id) and tonumber(offset)==count)
+    token=id
+    for name in chunk:gmatch('[^~]+') do
+        count=count+1
+        assert(name==roster[count].name)
+    end
+end
+assert(count==39)
+local pending=PBM.State.activeInviteFrame
+pending.scripts.OnUpdate(pending,1)
+assert(PBM.State.activeInviteFrame==pending)
+online=true
+pending.scripts.OnUpdate(pending,1)
+assert(not PBM.State.activeInviteFrame)
+UnitName, GetNumPartyMembers, GetNumRaidMembers = savedUnitName, savedParty, savedRaid
+
 -- Successful operations still deliver their queued final command after normal completion.
 local operation=CreateFrame()
 PBM.SendChatMessage('final invite','SAY',nil,nil,function() return not operation.cancelled end)

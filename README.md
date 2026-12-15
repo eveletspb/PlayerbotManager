@@ -165,10 +165,10 @@ Up to 40 slots across two columns. Each slot shows class icon, spec icon, name, 
 
 ### Invite Raid / Invite Group
 
-* **INVITE RAID** — Automatically logs out old bots, leaves party, converts to raid, and invites all roster members via `.playerbots bot add`. Always invites from the currently selected raid's table.
+* **INVITE RAID** — Sends up to 39 unique names from the selected roster in one batch using `BOT_CONNECT_BATCH_V1`. The server starts all logins together when it receives the complete list. A matching partial raid stays intact. A different roster is cleared first. Success requires every selected member to be online.
 * **INVITE GROUP** — Invites the 5-Man team from the T0 5-Man Dungeons tab. Operates independently of whichever tab is active. **Invite Group** always reads from the T0 / N/A (5-Man) roster regardless of which tier is currently displayed.
 
-Both buttons remove active bots first, leave the current party, then re-add each roster member in order. Missed bots are automatically re-invited. A **Stop** button cancels at any point.
+Invite Group retains the individual queue and retries. **Stop** cancels pending work. Once the raid batch has been submitted, it stops tracking progress without reversing server logins.
 
 ## Overview Tab
 
