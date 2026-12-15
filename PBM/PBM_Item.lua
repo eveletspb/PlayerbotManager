@@ -20,7 +20,7 @@ function PBM.ResetInventorySlots(frame)
     frame.index = 0
 end
 
-PBM.addItem = function(pFrame, pInfo)
+PBM.addItem = function(pFrame, pInfo, slotIdentity)
     local tLink = type(pInfo) == "string" and pInfo:match("^(|c%x%x%x%x%x%x%x%x|Hitem:%d+:[^|]*|h%[.-%]|h|r)")
     if not tLink then return end
     local tID = tLink:match("|Hitem:(%d+):")
@@ -52,6 +52,7 @@ PBM.addItem = function(pFrame, pInfo)
 	tButton.item.info = pInfo
 	tButton.item.rare = tRare
     local item = tButton.item
+    item.slot = slotIdentity
 
 	--tButton.doLeft = function(pButton)
 		--local tAction = PBM.inventory.action
@@ -60,54 +61,19 @@ PBM.addItem = function(pFrame, pInfo)
     tButton.doLeft = function(pButton)
         if PBM.inventory.loading or PBM.inventory.name ~= botName or pButton.item ~= item then return end
         local tAction = PBM.inventory.action
-        if (tAction == "s" or tAction == "destroy") and not CanChangeInventoryItem(pFrame, pButton.item) then return end
+        if not item.slot and (tAction == "s" or tAction == "destroy") and not CanChangeInventoryItem(pFrame, pButton.item) then return end
 
 		if(tAction == "") then
 			PBM.SendChatMessage(PBM.info.action, "SAY")
 			return
 		end
 
-		--[[if(tAction == "s" and PBM.isTarget()) then
-			if(pButton.item.id == "6948") then return SendChatMessage(PBM.info.itemsellalert, "SAY") end
-			if(PBM.isInside(pButton.item.info or "", "%f[%a][Kk]ey%f[%A]")) then
-                return SendChatMessage(PBM.info.keydestroyalert, "SAY")
-			end
-			--SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, tName)
-			SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, botName)
-			pButton:Hide()
-			return
-		end]]--
-
-        if(tAction == "s" and PBM.isTarget()) then
-			if(pButton.item.id == "6948") then
-				return PBM.SendChatMessage(PBM.info.itemsellalert, "SAY")
-			end
-
-			if(PBM.isInside(pButton.item.info or "", "%f[%a][Kk]ey%f[%A]")) then
+        if tAction == "s" then
+            if item.id == "6948" then return PBM.SendChatMessage(PBM.info.itemsellalert, "SAY") end
+            if PBM.isInside(item.info, "%f[%a][Kk]ey%f[%A]") then
                 return PBM.SendChatMessage(PBM.info.keydestroyalert, "SAY")
-			end
-
-			-- Envoi de la commande "s [item]" au bot dont l’inventaire est ouvert
-			--SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, tName)
-			PBM.SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, botName)
-
-			-- On masque l’item cliqué pour un feedback immédiat
-			pButton:Hide()
-
-			-- Puis on relit proprement l’inventaire du bot pour se resynchroniser
-			if PBM.RefreshInventory then
-				PBM.RefreshInventory(0.3)
-			end
-
-			return
-		end
-
-		if(tAction == "e" or tAction == "u" or tAction == "give") then
-			--SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, tName)
-			PBM.SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, botName)
-			return
-		end
-
+            end
+        end
 		if(tAction == "destroy") then
 			local needsConfirm = false
 			if(pButton.item.id == "6948") then needsConfirm = true end -- Hearthstone
@@ -125,9 +91,8 @@ PBM.addItem = function(pFrame, pInfo)
 						OnAccept = function(self, data)
 							if not data or PBM.inventory.loading or PBM.inventory.name ~= data.tName or
                                 PBM.inventory.request ~= data.request or data.button.item ~= data.item or
-                                not CanChangeInventoryItem(data.frame, data.item) then return end
-							PBM.SendChatMessage("destroy" .. " " .. data.tip, "WHISPER", nil, data.tName)
-							data.button:Hide()
+                                (not data.item.slot and not CanChangeInventoryItem(data.frame, data.item)) then return end
+                            PBM.BridgeItemAction(data.tName, "destroy", data.item)
 						end,
 					}
 				end
@@ -137,13 +102,9 @@ PBM.addItem = function(pFrame, pInfo)
 				StaticPopup_Show("PBM_CONFIRM_DESTROY", pButton.item.link, nil, data)
 				return
 			end
-			-- Pas de confirmation requise
-			--SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, tName)
-			PBM.SendChatMessage(tAction .. " " .. pButton.tip, "WHISPER", nil, botName)
-			pButton:Hide()
-			return
-		end
-	end
+        end
+        PBM.BridgeItemAction(botName, tAction, item)
+    end
 
 	if(string.sub(tInfo[6], 1, 2) == "rx") then
 		tButton.setAmount(string.sub(PBM.doSplit(tInfo[6], " ")[1], 3))

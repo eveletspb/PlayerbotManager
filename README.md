@@ -21,32 +21,23 @@ otherwise. Human players and selfbots are skipped, and existing
 attunements are preserved. After a timeout, use Refresh to check the server's
 current state before issuing another grant or sync.
 
-## Optional mod-multibot-bridge transport
+## Bot controls require mod-multibot-bridge
 
-Playerbot Manager can work with the optional AzerothCore `mod-multibot-bridge`.
-At login it performs a protocol handshake over WoW `SendAddonMessage` with
-prefix `MBOT`. After a valid `HELLO_ACK` and
-capability negotiation, supported strategy mutations use the structured MBOT
-bridge protocol. If the bridge is not installed or does not advertise the
-required capability, Playerbot Manager keeps using the existing
-`mod-playerbots` chat-command path. Read requests also fall back after a
-bridge timeout. A write that was already sent through the bridge is not
-replayed through chat, preventing duplicate mutations.
+Install a server build advertising `PANEL_ACTION_V1` with `mod-playerbots`. At login
+Playerbot Manager negotiates capabilities using the `MBOT` addon prefix. The bot
+queue sends structured requests only. A missing bridge, a timeout or a rejected
+request never triggers a normal chat command. Recreate old spell macros to use
+`/pbmcast <bot> <spell ID>`.
 
-Legacy strategy replies have no request IDs. After a timeout, PBM waits for the
-late reply or the bot's next login greeting before accepting another legacy
-CO/NC request for that bot. Requests through the bridge remain available.
+Class cards use framed state, stats, detail and spellbook replies. Talent templates
+use `TALENT_SPEC_LIST` and `TALENT_SPEC_APPLY_V1`. Inventory actions use a
+`BAG_ITEMS` snapshot and include the bot, bag, slot, item ID, stack count and GUID.
+Refresh the inventory if the item changed. Old snapshots without identity are read-only.
 
-Talent build application uses `TALENT_APPLY_V1`; named talent templates use
-`TALENT_SPEC_LIST` plus `TALENT_SPEC_APPLY_V1` when available. Inventory reads
-use framed `INVENTORY_V1` snapshots. Inventory item actions still use the
-legacy path until the UI carries exact bag/slot/count source data required by
-the bridge endpoints.
-
-The bridge is not required for installing or using the addon. Legacy queries
-and operations without a matching structured endpoint intentionally remain on
-the fallback path until their response parsers and UI state transitions are
-migrated.
+Auto Release uses same-map `BOT_DEATH` notifications. Auto Stats shows group bot
+stats locally every minute while enabled. LevelSync and Individual Progression
+need their respective server modules. Their system responses are displayed by the
+existing UI. The bridge respects the server's permissions for administrative actions.
 
 Gear scans require both `GEAR_INSPECT_V1` and `GEAR_ITEM_LINK_V1`. The bridge
 preserves each item's enchants, gems and random properties. Missing links or an

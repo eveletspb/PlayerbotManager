@@ -88,93 +88,9 @@ _coreFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
     elseif event == "CHAT_MSG_WHISPER" then
         -- arg1 = message text, arg2 = sender name
         if PBM.HandleBridgeMessage and PBM.HandleBridgeMessage(arg1, arg2) then return end
-        local msg, sender = arg1, arg2
-
-        if msg == "Hello!" or msg == "你好" then
-            if PBM.ResetLegacyStrategies then PBM.ResetLegacyStrategies(sender) end
-            PBM.QueryBotStrategies(sender, nil, false)
-            return
+        if arg1 == "Hello!" or arg1 == "你好" then
+            PBM.QueryBotStrategies(arg2, nil, false)
         end
-
-        -- Extended click-query chain: step 3 — stats response contains "Bag"
-        local ep = PBM.State.strategyPending[sender]
-        if ep and ep.extended and ep.step == 3 and msg:find("Bag") then
-            local statsClean = msg
-                :gsub("|c%x%x%x%x%x%x%x%x", "")
-                :gsub("|H[^|]*|h", "")
-                :gsub("|h", "")
-                :gsub("|r", "")
-            local menuFrame = PBM.State.lastQueriedMenu[sender]
-            if menuFrame and menuFrame.botName == sender and menuFrame.onStatsResponse then
-                menuFrame.onStatsResponse(sender, statsClean, msg)  -- raw msg keeps bot color codes
-            end
-            if ep.requestDetail then
-                ep.requestDetail()
-            elseif not ep.bridgeDetail then
-                PBM.SendToBot("who", sender)
-                ep.step = 4
-            else
-                PBM.State.strategyPending[sender] = nil
-            end
-            return
-        end
-
-        -- Extended query chain: step 4 — who response
-        if ep and ep.extended and ep.step == 4 then
-            local clean = msg
-                :gsub("|c%x%x%x%x%x%x%x%x", "")
-                :gsub("|H[^|]*|h", "")
-                :gsub("|h", "")
-                :gsub("|r", "")
-            if clean:find("lvl%)") then
-                local menuFrame = PBM.State.lastQueriedMenu[sender]
-                if menuFrame and menuFrame.botName == sender and menuFrame.onWhoResponse then
-                    menuFrame.onWhoResponse(sender, clean)
-                end
-                ep.requestSpells()
-                return
-            end
-        end
-
-        -- Talent spec picked: bot replies "Picking <spec>"
-        -- Clear Strategy List and repopulate via full QueryBotStrategies chain
-        local picking = PBM.State.pickingPending[sender]
-        if picking and msg == "Picking " .. picking.name then
-            PBM.OnBridgeTalentSpecApplied(sender)
-            if picking.done then picking.done() end
-            return
-        end
-
-        -- Ignored spell list response: "Ignored spell list: [SpellA], [SpellB], ..."
-        if msg:match("^Ignored spell list:") then
-            local spells = {}
-            for spell in msg:gmatch("%[([^%]]+)%]") do
-                spells[#spells + 1] = spell
-            end
-            PBM.State.ignoredSpells = PBM.State.ignoredSpells or {}
-            PBM.State.ignoredSpells[sender] = spells
-            PBM.State.ignoredSpellChar   = sender
-            PBM.State.ignoredSpellScroll = 0
-            if PBM.RefreshIgnoredSpellTable then PBM.RefreshIgnoredSpellTable() end
-            local ep2 = PBM.State.strategyPending[sender]
-            if ep2 and ep2.step == 5 then
-                PBM.State.strategyPending[sender] = nil
-            end
-            return
-        end
-
-        if not msg:match("^Strategies:") then return end
-
-        -- Parse the strategy list
-        local rest = msg:sub(12)
-        local activeSet = {}
-        for token in rest:gmatch("[^,]+") do
-            local trimmed = token:match("^%s*(.-)%s*$")
-            if trimmed ~= "" then activeSet[trimmed:lower()] = true end
-        end
-
-        if PBM.HandleLegacyStrategies then PBM.HandleLegacyStrategies(sender, activeSet) end
-
     end
 end)
 
@@ -500,103 +416,60 @@ end)
 
 -- ── Strategy Query ───────────────────────────────────────────
 
--- Whisper co ? then nc ? to a bot and register the menu frame to receive updates.
--- Pass extended=true to continue with stats → who → ss? after nc?.
--- Responses are handled in the CHAT_MSG_WHISPER event above.
+-- A newer query for the same bot supersedes every stage of this read.
 function PBM.QueryBotStrategies(botName, menuFrame, extended)
     PBM.State.lastQueriedMenu[botName] = menuFrame
-    local query = {
-        step     = 1,  -- 1=awaiting co, 2=awaiting nc, 3=stats, 4=who, 5=ss?
-        extended = extended or false,
-    }
+    local query = {}
     PBM.State.strategyPending[botName] = query
-
-    local function RequestLegacyStep(command, step)
-        if PBM.State.strategyPending[botName] ~= query then return end
-        query.step = step
-        PBM.SendToBot(command, botName)
-        PBM.AfterChatQueue(function()
-            PBM.TimerAfter(5, function()
-                if PBM.State.strategyPending[botName] ~= query or query.step ~= step then return end
-                PBM.State.strategyPending[botName] = nil
-                DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Timed out waiting for " .. botName .. " " .. command .. " data. Try again.")
-            end)
-        end)
+    local function current()
+        return PBM.State.strategyPending[botName] == query
     end
-    local OnState
-    local function QueryLegacy()
-        PBM.SendToBot("co ?", botName, function(coSet)
-            if PBM.State.strategyPending[botName] ~= query then return end
-            if not coSet then PBM.State.strategyPending[botName] = nil; return end
-            PBM.SendToBot("nc ?", botName, function(ncSet)
-                if not ncSet then
-                    if PBM.State.strategyPending[botName] == query then PBM.State.strategyPending[botName] = nil end
-                    return
-                end
-                OnState(botName, coSet, ncSet)
-            end)
-        end)
+    local function visible()
+        return menuFrame and menuFrame:IsShown() and menuFrame.botName == botName
     end
-    OnState = function(name, coSet, ncSet, reason)
-        local pending = PBM.State.strategyPending[name]
-        if pending ~= query then return end
-        if reason then
-            if reason == "TIMEOUT" then
-                -- A bridge that advertised the endpoint but did not answer is
-                -- treated as temporarily unavailable for this read. The
-                -- legacy query is safe here because no write was performed.
-                QueryLegacy()
-            else
-                PBM.State.strategyPending[name] = nil
-            end
-            return
+    local function failed()
+        if not current() then return end
+        PBM.State.strategyPending[botName] = nil
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Bridge data unavailable for " .. botName)
+    end
+    local function spells(names)
+        if not current() then return end
+        PBM.State.strategyPending[botName] = nil
+        PBM.State.ignoredSpells = PBM.State.ignoredSpells or {}
+        PBM.State.ignoredSpells[botName] = names
+        PBM.State.ignoredSpellChar, PBM.State.ignoredSpellScroll = botName, 0
+        if PBM.RefreshIgnoredSpellTable then PBM.RefreshIgnoredSpellTable() end
+    end
+    local function detail(name, ...)
+        if not current() then return end
+        if not name then return failed() end
+        if visible() and menuFrame.applyBridgeDetail then menuFrame.applyBridgeDetail(name, ...) end
+        if not PBM.BridgeRequestIgnoredSpells(name, spells, failed) then failed() end
+    end
+    local function stats(name, level, gold, silver, copper, bagUsed, bagTotal, durability)
+        if not current() then return end
+        if not name then return failed() end
+        if visible() and menuFrame.applyBridgeStats then
+            menuFrame.applyBridgeStats(name, gold, silver, copper, bagUsed, bagTotal, durability)
         end
-
-        local frame = PBM.State.lastQueriedMenu[name]
-        if frame and frame:IsShown() and frame.botName == name then
-            frame._specUserSet = nil
-            PBM.UpdateStrategyToggles(frame, "co", coSet)
-            PBM.UpdateStrategyToggles(frame, "nc", ncSet)
+        if not PBM.BridgeRequestDetail(name, detail, failed) then failed() end
+    end
+    local function state(name, coSet, ncSet, reason)
+        if not current() then return end
+        if reason then return failed() end
+        if visible() then
+            menuFrame._specUserSet = nil
+            PBM.UpdateStrategyToggles(menuFrame, "co", coSet)
+            PBM.UpdateStrategyToggles(menuFrame, "nc", ncSet)
         end
         if PBM.ApplyBotNotes then PBM.ApplyBotNotes(name, coSet, ncSet) end
-
-        if pending.extended then
-            local function LegacyStats()
-                RequestLegacyStep("stats", 3)
-            end
-            local function LegacyDetail()
-                RequestLegacyStep("who", 4)
-            end
-            pending.requestSpells = function() RequestLegacyStep("ss ?", 5) end
-            pending.requestDetail = function()
-                if PBM.State.strategyPending[name] ~= pending then return end
-                local sent = PBM.BridgeRequestDetail and PBM.BridgeRequestDetail(name, function(detailName, race, gender, className, level, t1, t2, t3)
-                    if PBM.State.strategyPending[name] ~= pending then return end
-                    if not detailName then LegacyDetail(); return end
-                    local frame = PBM.State.lastQueriedMenu[name]
-                    if frame and frame:IsShown() and frame.botName == name and frame.applyBridgeDetail then
-                        frame.applyBridgeDetail(detailName, race, gender, className, level, t1, t2, t3)
-                    end
-                    pending.requestSpells()
-                end, LegacyDetail)
-                if not sent then LegacyDetail() end
-            end
-            local sent = PBM.BridgeRequestStats and PBM.BridgeRequestStats(name, function(statsName, level, gold, silver, copper, bagUsed, bagTotal, durability)
-                if PBM.State.strategyPending[name] ~= pending then return end
-                if not statsName then LegacyStats(); return end
-                local frame = PBM.State.lastQueriedMenu[name]
-                if frame and frame:IsShown() and frame.botName == name and frame.applyBridgeStats then
-                    frame.applyBridgeStats(statsName, gold, silver, copper, bagUsed, bagTotal, durability)
-                end
-                pending.requestDetail()
-            end, LegacyStats)
-            if not sent then LegacyStats() end
-        else
-            PBM.State.strategyPending[name] = nil
+        if not extended then
+            PBM.State.strategyPending[botName] = nil
+        elseif not PBM.BridgeRequestStats(name, stats, failed) then
+            failed()
         end
     end
-    if PBM.BridgeGetBotState and PBM.BridgeGetBotState(botName, OnState) then return end
-    QueryLegacy()
+    if not PBM.BridgeGetBotState(botName, state) then failed() end
 end
 
 -- ── Slash Commands ───────────────────────────────────────────

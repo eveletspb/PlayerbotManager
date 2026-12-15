@@ -16,24 +16,22 @@ function IsRaidLeader() return leader end
 function ChatFrame_AddMessageEventFilter() end
 PBM = {
     State = { groupViewFrame = { IsVisible = function() return true end } },
-    SendChatMessage = function(command, channel, _, _, current)
-        assert(channel == "SAY")
-        sent[#sent + 1] = { command = command, current = current }
+    BridgeSendRaidAttunements = function(action, code)
+        sent[#sent + 1] = action .. (code and " " .. code or "")
+        return true
     end,
 }
 dofile("PBM/PBM_RaidAttunements.lua")
 local attune = PBM.RaidAttunements
 local function reply(line)
-    scripts.OnEvent(nil, "CHAT_MSG_SYSTEM", "PBM_ATTUNE_V1 " .. line)
+    PBM.HandleRaidAttunementFrame("bridge", line)
 end
 local function dispatch(command)
-    local entry = sent[#sent]
-    assert(entry.command == ".ip attune raid " .. command)
-    assert(entry.current())
+    assert(sent[#sent] == command)
 end
 
 PBM.RefreshRaidAttunementRoster()
-assert(attune.busy and not scripts.OnUpdate)
+assert(attune.busy and scripts.OnUpdate)
 dispatch("list")
 assert(scripts.OnUpdate)
 reply("BEGIN list 3")
@@ -53,7 +51,7 @@ assert(not PBM.RequestRaidAttunements("sync"))
 leader = true
 assert(PBM.RequestRaidAttunements("sync"))
 assert(not PBM.RequestRaidAttunements("sync"))
-assert(not scripts.OnUpdate)
+assert(scripts.OnUpdate)
 dispatch("sync")
 reply("BEGIN list 1")
 reply("ROW Intruder onyxia40 source")
@@ -88,11 +86,12 @@ assert(PBM.RequestRaidAttunements("sync"))
 local queued = sent[#sent]
 members[2] = { "Replacement", true }
 scripts.OnEvent(nil, "RAID_ROSTER_UPDATE")
-assert(not queued.current())
+assert(queued=="sync")
+scripts.OnUpdate(nil,9)
 dispatch("list")
 scripts.OnUpdate(nil, 9)
 assert(not attune.ready and not attune.busy and not scripts.OnUpdate)
-assert(sent[#sent].command == ".ip attune raid list")
+assert(sent[#sent]=="list")
 assert(not PBM.RequestRaidAttunements("grant", "naxx40"))
 
 PBM.RefreshRaidAttunementRoster()
@@ -191,9 +190,9 @@ bridgeReply("CAPS_END")
 local chatCount = #sent
 PBM.RefreshRaidAttunementRoster()
 assert(packets[#packets] == "GET~RAID_ATTUNEMENTS" and #sent == chatCount)
-reply("BEGIN list 1")
-reply("ROW Owner blacktemple source")
-reply("END list ok")
+PBM.HandleRaidAttunementFrame("chat", "BEGIN list 1")
+PBM.HandleRaidAttunementFrame("chat", "ROW Owner blacktemple source")
+PBM.HandleRaidAttunementFrame("chat", "END list ok")
 bridgeReply("RAID_ATTUNEMENTS~BEGIN~list~2", "AnotherPlayer")
 bridgeReply("RAID_ATTUNEMENTS~END~list~ok", "AnotherPlayer")
 assert(attune.busy and not attune.rows.owner)
@@ -218,6 +217,5 @@ bridgeReply("RAID_ATTUNEMENTS~END~grant~rate_limited")
 assert(not attune.ready and not attune.busy and attune.message:find("Too many requests", 1, true))
 PBM.Bridge.capabilities.RAID_ATTUNEMENTS_V1 = nil
 PBM.RefreshRaidAttunementRoster()
-dispatch("list")
-assert(#sent == chatCount + 1)
-print("PASS MBOT attunements: capability, GET/RUN, private frames, timeout without write retry and chat fallback")
+assert(not attune.busy and not attune.ready and #sent == chatCount)
+print("PASS MBOT attunements: capability, GET/RUN, private frames, timeout without write retry or chat fallback")

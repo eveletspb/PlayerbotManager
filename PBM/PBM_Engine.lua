@@ -551,7 +551,7 @@ PBM.SpellToMacro = function(pName, pSpell, pTexture)
 		if PBM.spellbook and PBM.spellbook.icons then
 			icon = PBM.spellbook.icons[pTexture] or 1
 		end
-		CreateMacro(tMacro, icon, "/t " .. pName .. " cast " .. pSpell, true)
+		CreateMacro(tMacro, icon, "/pbmcast " .. pName .. " " .. pSpell, true)
 	end
 	PickupMacro(tMacro)
 end

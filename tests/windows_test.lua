@@ -56,7 +56,9 @@ dofile('PBM/PBM_UI.lua')
 dofile('PBM/PBM_Bridge.lua')
 dofile('PBM/PBM_Engine.lua')
 PBM.newFrame=function() return widget() end
-PBM.SendChatMessage=SendChatMessage
+SlashCmdList={}
+dofile('PBM/PBM_Panel.lua')
+PBM.SendChatMessage=PBM.SendPanelAction
 PBM.AfterChatQueue=function(callback) callback() end
 dofile('PBM/PBM_Item.lua')
 dofile('PBM/PBM_Spell.lua')
@@ -69,6 +71,7 @@ end
 local function receive(op,payload) PBM.HandleBridgeAddonMessage('MBOT',op..'~'..payload,'Owner') end
 local function token() return sent[#sent].wire:match('([^~]+)$') end
 PBM.Bridge.state='available'; PBM.Bridge.capabilities.INVENTORY_V1=true
+PBM.Bridge.capabilities.PANEL_ACTION_V1=true
 local items=PBM.inventory.frames.Items
 local line='|cffffffff|Hitem:100:0|h[Item]|h|r'
 PBM.OpenInventoryWindow('A'); local a=token()
@@ -81,19 +84,19 @@ PBM.OpenInventoryWindow('B'); local b=token()
 local count=#sent
 oldAction(oldButton)
 assert(#sent==count and not PBM.inventory:IsVisible())
-receive('INV_BEGIN','B~'..b); receive('INV_ITEM','B~'..b..'~'..line); receive('INV_END','B~'..b)
+receive('INV_BEGIN','B~'..b); receive('INV_SLOT','B~'..b..'~item:100:0~255~23~1~123~0'); receive('INV_END','B~'..b)
 assert(PBM.inventory.name=='B' and not PBM.inventory.loading)
 oldAction(oldButton)
 assert(#sent==count)
 local currentButton=items.buttons[1]
 assert(currentButton==oldButton)
 currentButton.doLeft(currentButton)
-assert(sent[#sent].target=='B' and sent[#sent].msg:find('destroy',1,true))
+assert(sent[#sent].wire:match('^RUN~ITEM_DESTROY~B~[^~]+~255~23~100~1~123$'))
 -- Refresh uses the same public request path; there is no MultiBar in PBM.
 assert(PBM.frames.MultiBar==nil)
 assert(PBM.RefreshInventory(0))
 for _, f in ipairs(frames) do if f.scripts.OnUpdate and f~=talentTimer and f.shown then f.scripts.OnUpdate(f,0.1) end end
-assert(sent[#sent].wire:find('GET~INVENTORY~B~',1,true))
+assert(sent[#sent].wire:find('GET~BAG_ITEMS~B~',1,true))
 local refresh=token()
 receive('INV_BEGIN','B~'..refresh); receive('INV_END','B~'..refresh)
 local function inventorySnapshot(size)
@@ -120,13 +123,14 @@ PBM.OpenInventoryWindow('A'); a=token()
 PBM.inventory.buttons.X.doLeft()
 receive('INV_BEGIN','A~'..a); receive('INV_END','A~'..a)
 assert(not PBM.inventory:IsVisible() and PBM._waitFor.A==nil)
--- Legacy inventory still populates, completes, and binds item actions to its owner.
+-- Offline inventory never accepts unsolicited data or sends a whisper.
 PBM.Bridge.state='unavailable'
+count=#sent
 PBM.OpenInventoryWindow('A')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Inventory','A')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',line,'A')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','A')
-assert(PBM.inventory:IsVisible() and not PBM.inventory.loading and PBM._waitFor.A==nil)
+assert(#sent==count and not PBM.inventory:IsVisible() and not PBM.inventory.loading and PBM._waitFor.A==nil)
+PBM.Bridge.state='available'
+PBM.OpenInventoryWindow('A'); a=token()
+receive('INV_BEGIN','A~'..a); receive('INV_END','A~'..a)
 -- A delayed refresh of A must not replace a newly requested B inventory.
 assert(PBM.RefreshInventory(0.1)); PBM.OpenInventoryWindow('B'); count=#sent
 for _, f in ipairs(frames) do if f.scripts.OnUpdate and f~=talentTimer and f.shown then f.scripts.OnUpdate(f,0.1) end end
@@ -177,80 +181,71 @@ local function tick(dt)
         if frame.scripts.OnUpdate and frame~=talentTimer and frame.shown then frame.scripts.OnUpdate(frame,dt) end
     end
 end
--- A silent bridge plus silent legacy read must release the request and permit a retry.
+-- A silent bridge must release the request and permit a retry.
 PBM.Bridge.state='available'
 PBM.OpenInventoryWindow('Offline')
 tick(6)
-assert(PBM._waitFor.Offline=='INVENTORY')
-tick(15)
 assert(PBM._waitFor.Offline==nil and PBM.inventory.request==nil and not PBM.inventory.loading)
 local before=#sent
 PBM.OpenInventoryWindow('Offline')
 assert(#sent==before+1)
 local retry=token()
 receive('INV_BEGIN','Offline~'..retry); receive('INV_END','Offline~'..retry)
--- Expiry of a superseded legacy request cannot cancel the new inventory.
-PBM.Bridge.state='unavailable'
-PBM.OpenInventoryWindow('LegacyA'); tick(10)
-PBM.OpenInventoryWindow('LegacyB'); tick(5)
-assert(PBM._waitFor.LegacyB=='INVENTORY' and PBM.inventory.request.name=='LegacyB')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Inventory','LegacyB')
-local index=items.index
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Strategies: fire, dps assist','LegacyB')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Random bot text','LegacyB')
-assert(items.index==index)
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',line,'LegacyB')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','LegacyB')
-assert(items.index==index+1 and not PBM.inventory.loading)
+PBM.OpenInventoryWindow('Slow'); tick(3)
+PBM.OpenInventoryWindow('Fast'); tick(3)
+assert(PBM._waitFor.Fast=='BRIDGE_INVENTORY' and PBM.inventory.request.name=='Fast')
+receive('INV_BEGIN','Fast~'..token()); receive('INV_END','Fast~'..token())
 -- Spellbook buttons remain disabled until the requested owner's complete snapshot arrives.
 function GetSpellInfo() return 'Fireball','Rank 1','icon' end
 function GetSpellLink() return '|cffffffff|Hspell:123|h[Fireball]|h|r' end
 PBM.OpenSpellbookWindow('SpellA')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Spells','SpellA')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',GetSpellLink(),'SpellA')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','SpellA')
+local first='SpellA~'..token()
+receive('SB_BEGIN',first)
+receive('SB_ITEM',first..'~123~1')
+receive('SB_END',first)
+assert(PBM.spells.SpellA['123']==false)
 local spell=PBM.spellbook.frames.Overlay.buttons.S01
 spell.doLeft(spell)
-assert(sent[#sent].target=='SpellA' and sent[#sent].msg=='cast 123')
+assert(sent[#sent].wire:match('^RUN~SPELLBOOK_CAST~SpellA~[^~]+~123$'))
 PBM.OpenSpellbookWindow('SpellB'); before=#sent
 spell.doLeft(spell)
 assert(#sent==before and not PBM.spellbook:IsVisible())
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Spells','SpellA')
+receive('SB_BEGIN',first)
 assert(PBM.spellbook.name=='SpellA')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Spells','SpellB')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Strategies: fire','SpellB')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',GetSpellLink(),'SpellB')
-spell.doLeft(spell); assert(#sent==before+1) -- only the stats request was sent
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','SpellB')
+local second='SpellB~'..token()
+receive('SB_BEGIN',second)
+receive('SB_ITEM',second..'~123~0')
+spell.doLeft(spell); assert(#sent==before)
+receive('SB_END',second)
 spell.doLeft(spell)
-assert(sent[#sent].target=='SpellB')
+assert(sent[#sent].wire:match('^RUN~SPELLBOOK_CAST~SpellB~[^~]+~123$'))
 local macroOwner
 PBM.SpellToMacro=function(owner) macroOwner=owner end
 spell.doRight(spell); assert(macroOwner=='SpellB')
 PBM.OpenSpellbookWindow('SilentSpellbook'); tick(15)
 assert(PBM._waitFor.SilentSpellbook==nil and not PBM.spellbook.loading)
 PBM.OpenSpellbookWindow('EmptySpellbook')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Spells','EmptySpellbook')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','EmptySpellbook')
+receive('SB_BEGIN','EmptySpellbook~'..token())
+receive('SB_END','EmptySpellbook~'..token())
 before=#sent; spell.doLeft(spell)
 assert(#sent==before and not spell.shown)
 -- Closing a completed snapshot must not cancel the other window's active read.
 PBM.OpenInventoryWindow('Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Inventory','Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','Shared')
+receive('INV_BEGIN','Shared~'..token())
+receive('INV_END','Shared~'..token())
 PBM.OpenSpellbookWindow('Shared')
 PBM.inventory.buttons.X.doLeft()
 assert(PBM._waitFor.Shared=='SPELLBOOK' and PBM.spellbook.loading)
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Spells','Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',GetSpellLink(),'Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','Shared')
+receive('SB_BEGIN','Shared~'..token())
+receive('SB_ITEM','Shared~'..token()..'~123~0')
+receive('SB_END','Shared~'..token())
 assert(PBM.spellbook:IsVisible() and not PBM.spellbook.loading)
 PBM.OpenInventoryWindow('Shared')
 PBM.spellbook.frames.Overlay.buttons.X.doLeft()
-assert(PBM._waitFor.Shared=='INVENTORY' and PBM.inventory.loading)
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Inventory','Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER',line,'Shared')
-whisper.scripts.OnEvent(whisper,'CHAT_MSG_WHISPER','Bag, 1/20 Dur 100','Shared')
+assert(PBM._waitFor.Shared=='BRIDGE_INVENTORY' and PBM.inventory.loading)
+receive('INV_BEGIN','Shared~'..token())
+receive('INV_ITEM','Shared~'..token()..'~'..line)
+receive('INV_END','Shared~'..token())
 assert(PBM.inventory:IsVisible() and not PBM.inventory.loading)
 -- Old timeout callbacks for those completed windows must leave a new read alone.
 PBM.OpenSpellbookWindow('Shared'); tick(15)
@@ -265,10 +260,10 @@ local popupId,popupData
 function StaticPopup_Show(id,_,_,data) popupId,popupData=id,data end
 function GetItemInfo() return 'Epic','|cffa335ee|Hitem:100:0|h[Epic]|h|r',4 end
 PBM.inventory.name='LegacyB'; PBM.inventory.loading=false; PBM.inventory.action='destroy'
-PBM.addItem(items,'|cffa335ee|Hitem:101:0|h[Epic]|h|r')
+PBM.addItem(items,'|cffa335ee|Hitem:101:0|h[Epic]|h|r',{255,24,101,1,456})
 local epicButton=items.buttons[items.index]
 epicButton.doLeft(epicButton)
 assert(popupId=='PBM_CONFIRM_DESTROY' and StaticPopupDialogs.MULTIBOT_CONFIRM_DESTROY)
 StaticPopupDialogs[popupId].OnAccept(nil,popupData)
-assert(sent[#sent].target=='LegacyB' and sent[#sent].msg:find('destroy',1,true))
+assert(sent[#sent].wire:match('^RUN~ITEM_DESTROY~LegacyB~[^~]+~255~24~101~1~456$'))
 print('PASS windows: inventory/spellbook ownership, timeout recovery, parsers, popup isolation and talent retries')

@@ -51,13 +51,10 @@ PBM.setSpell = function(pIndex, pSpell, pName)
 		tOverlay.buttons["C" .. tIndex].doClick = function(pButton)
 			if PBM.spellbook.loading or pButton.botName ~= PBM.spellbook.name then return end
 			local tName = pButton.botName
-			local tAction = ""
 			PBM.spells[tName][pButton.spell] = PBM.IF(PBM.spells[tName][pButton.spell], false, true)
 			pButton:SetChecked(PBM.spells[tName][pButton.spell])
-			for id, state in pairs(PBM.spells[tName]) do
-				if(state == false) then tAction = tAction .. PBM.IF(tAction == "", "ss +", ", +") .. id end
-			end
-			PBM.ActionToTarget(PBM.IF(tAction == "", "ss -" .. pButton.spell, tAction), tName)
+			local enabled = PBM.spells[tName][pButton.spell]
+			PBM.ActionToTarget((enabled and "ss -" or "ss +") .. pButton.spell, tName)
 		end
 	else
         tOverlay.buttons["S" .. tIndex].botName = nil

@@ -18,11 +18,11 @@ luajit tests/levelsync_test.lua
 These tests run the addon logic with fake WoW APIs. The windows test loads the
 complete window module; cancellation tests execute the shipped button callbacks
 without building the surrounding layout. They cover the audit regressions and
-legacy fallback, but do not establish in-game behavior or FPS.
+bridge-only dispatch. They do not establish in-game behavior or FPS.
 
 Regressions include inspect/talent exclusion and lock recovery, cross-window
 request ownership, valid zero-score versus invalid bridge gear snapshots,
 single/group scan fallback, and command routing in small raids, parties and solo.
 Card tests cover confirmed talent changes by character name, rejected and timed-out
-templates, and strategy icons after server reconciliation. Legacy tests cover
-per-stage deadlines, late replies after retry, and recovery through bot login or bridge.
+templates, and strategy icons after server reconciliation. The legacy regression test checks
+that offline requests and late replies cannot re-enable chat dispatch.

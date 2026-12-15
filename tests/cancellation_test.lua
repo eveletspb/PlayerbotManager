@@ -7,7 +7,7 @@ function CreateFrame()
     return f
 end
 function SendChatMessage(msg) sent[#sent+1]=msg end
-PBM={State={},CLASS_COLORS={}}
+PBM={State={},CLASS_COLORS={},SendPanelAction=function(msg) sent[#sent+1]=msg end}
 dofile('PBM/PBM_Throttle.lua')
 local throttle=frames[1]
 local originalSend=SendChatMessage

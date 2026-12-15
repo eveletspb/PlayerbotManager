@@ -62,6 +62,7 @@ PBM\PBM_Spell.lua
 PBM\PBM_Colors.lua
 PBM\PBM_Config.lua
 PBM\PBM_Throttle.lua
+PBM\PBM_Panel.lua
 PBM\PBM_Commands.lua
 PBM\PBM_Notes.lua
 PBM\PBM_Core.lua

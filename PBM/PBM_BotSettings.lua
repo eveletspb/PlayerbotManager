@@ -78,16 +78,10 @@ local function MakeIconBtn(parent, x, y, iconPath, tipTitle, tipBody, fl)
 end
 
 -- ── Toggle helper ────────────────────────────────────────────
-local function WireToggle(btn, onFn, offFn)
+local function WireToggle(btn, option)
     btn:setOff()
     btn:SetScript("OnClick", function(self)
-        if self.state then
-            offFn()
-            self:setOff()
-        else
-            onFn()
-            self:setOn()
-        end
+        PBM.SetPanelOption(option, not self.state, self)
     end)
 end
 
@@ -187,9 +181,7 @@ function PBM.BuildBotSettingsFrame(parent, fl)
         ICON_PATH .. "inv_misc_head_clockworkgnome_01",
         "Selfbot",
         "Switches Selfbot mode on and off.\nLeft-click to toggle.", BL)
-    WireToggle(selfbotBtn,
-        function() PBM.ActionToGroup("selfbot on")  end,
-        function() PBM.ActionToGroup("selfbot off") end)
+    WireToggle(selfbotBtn, "SELF_BOT")
 
     local selfLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     selfLabel:SetPoint("LEFT", selfbotBtn, "RIGHT", 6, 0)
@@ -202,9 +194,7 @@ function PBM.BuildBotSettingsFrame(parent, fl)
         ICON_PATH .. "mail_gmicon",
         "GameMaster Switch",
         "Enable or disable GameMaster control.\nRequires GM rights.", BL)
-    WireToggle(gmBtn,
-        function() PBM.ActionToGroup("gm on")  end,
-        function() PBM.ActionToGroup("gm off") end)
+    WireToggle(gmBtn, "GM")
 
     local gmLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     gmLabel:SetPoint("LEFT", gmBtn, "RIGHT", 6, 0)
@@ -217,9 +207,7 @@ function PBM.BuildBotSettingsFrame(parent, fl)
         ICON_PATH .. "ability_hunter_markedfordeath",
         "RTSC",
         "Enable or disable RTSC.\nLeft-click to toggle.", BL)
-    WireToggle(rtscBtn,
-        function() PBM.ActionToGroup("rtsc")       end,
-        function() PBM.ActionToGroup("rtsc reset") end)
+    WireToggle(rtscBtn, "RTSC")
 
     local rtscLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     rtscLabel:SetPoint("LEFT", rtscBtn, "RIGHT", 6, 0)
@@ -232,9 +220,7 @@ function PBM.BuildBotSettingsFrame(parent, fl)
         ICON_PATH .. "achievement_bg_xkills_avgraveyard",
         "Auto Release",
         "Toggle automatic spirit release on bot death.", BL)
-    WireToggle(releaseBtn,
-        function() PBM.ActionToGroup("release")    end,
-        function() PBM.ActionToGroup("no release") end)
+    WireToggle(releaseBtn, "AUTO_RELEASE")
 
     local relLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     relLabel:SetPoint("LEFT", releaseBtn, "RIGHT", 6, 0)
@@ -246,10 +232,8 @@ function PBM.BuildBotSettingsFrame(parent, fl)
     local statsBtn = MakeIconBtn(f, COL2_X, rowY,
         ICON_PATH .. "inv_scroll_08",
         "Auto Stats",
-        "Toggle automatic stats broadcast to group.", BL)
-    WireToggle(statsBtn,
-        function() PBM.ActionToGroup("stats on")  end,
-        function() PBM.ActionToGroup("stats off") end)
+        "Show group bot stats every minute.", BL)
+    WireToggle(statsBtn, "AUTO_STATS")
 
     local statsLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     statsLabel:SetPoint("LEFT", statsBtn, "RIGHT", 6, 0)

@@ -32,11 +32,11 @@ local function ArmWindowTimeout(window, request)
     end)
 end
 
-function PBM.RequestLegacyInventory(botName)
-    local request = PBM.inventory.request
-    PBM._waitFor[botName] = "INVENTORY"
-    PBM.SendChatMessage("items", "WHISPER", nil, botName, function() return PBM.inventory.request == request end)
-    ArmWindowTimeout(PBM.inventory, request)
+function PBM.InventoryFailed(botName)
+    PBM._waitFor[botName] = nil
+    PBM.inventory.request, PBM.inventory.loading = nil, false
+    PBM.inventory:Hide()
+    DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Inventory unavailable for " .. botName)
 end
 
 -- ── Info strings (localization defaults) ─────────────────────
@@ -664,10 +664,15 @@ function PBM.FillDefaultGlyphs()
     local glyphDB = PBM.data.talent.glyphs[classKey] or {}
 
     -- Loop through each slot i = 1..6
-    for i, entry in ipairs(rec) do
-        local id, typ = entry.id, entry.type
+    for i = 1, 6 do
+        local entry = rec[i]
         local f = PBM.talent.frames["Tab4"].frames["Socket"..i]
-        if f and f.frames then
+        if f and f.frames and not entry then
+            f.item = nil
+            f.frames.Glow:Hide()
+            if f.frames.IconBtn then f.frames.IconBtn:Hide() end
+        elseif f and f.frames then
+            local id, typ = entry.id, entry.type
             -- 1) Glow
             f.type, f.item = typ, id
             f.frames.Glow:Show()
@@ -1172,80 +1177,6 @@ _timerFrame:SetScript("OnUpdate", function(self, elapsed)
 end)
 
 -- ════════════════════════════════════════════════════════════
--- WHISPER HANDLER (inventory/spellbook data parsing)
--- ════════════════════════════════════════════════════════════
-
-local _whisperFrame = CreateFrame("Frame")
-_whisperFrame:RegisterEvent("CHAT_MSG_WHISPER")
-_whisperFrame:SetScript("OnEvent", function(self, event, msg, sender)
-	local waitFor = PBM._waitFor[sender]
-	if not waitFor then return end
-    if (waitFor == "INVENTORY" or waitFor == "ITEM") and
-        (not PBM.inventory.request or PBM.inventory.request.name ~= sender) then return end
-    if (waitFor == "SPELLBOOK" or waitFor == "SPELL") and
-        (not PBM.spellbook.request or PBM.spellbook.request.name ~= sender) then return end
-
-	-- ── Inventory ──
-	if waitFor == "INVENTORY" and PBM.isInside(msg, "Inventory") then
-		local tItems = PBM.inventory.frames["Items"]
-		PBM.ResetInventorySlots(tItems)
-		PBM.inventory.setText("Title", PBM.doReplace(PBM.info.inventory, "NAME", sender))
-		PBM.inventory.name = sender
-		PBM._waitFor[sender] = "ITEM"
-		PBM.SendChatMessage("stats", "WHISPER", nil, sender)
-		return
-	end
-
-	if waitFor == "ITEM" and (PBM.beInside(msg, "Bag,", "Dur") or PBM.beInside(msg, "背包", "耐久度")) then
-		PBM.inventory.loading = false
-		PBM.inventory:Show()
-		PBM._waitFor[sender] = nil
-		return
-	end
-
-	if waitFor == "ITEM" then
-		if string.sub(msg, 1, 3) == "---" then return end
-		PBM.addItem(PBM.inventory.frames["Items"], msg)
-		return
-	end
-
-	-- ── Spellbook ──
-	if waitFor == "SPELLBOOK" and PBM.isInside(msg, "Spells") then
-		local tOverlay = PBM.spellbook.frames["Overlay"]
-		local tSpellbook = PBM.spellbook
-		for key in pairs(tSpellbook.spells) do tSpellbook.spells[key] = nil end
-		tOverlay.setText("Title", PBM.doReplace(PBM.info.spellbook, "NAME", sender))
-		tSpellbook.name = sender
-        for index = 1, 16 do PBM.setSpell(index, nil, sender) end
-		tSpellbook.index = 0
-		tSpellbook.from = 1
-		tSpellbook.to = 16
-		PBM._waitFor[sender] = "SPELL"
-		PBM.SendChatMessage("stats", "WHISPER", nil, sender)
-		return
-	end
-
-	if waitFor == "SPELL" and PBM.isInside(msg, "Bag,", "Dur", "XP") then
-		local tOverlay = PBM.spellbook.frames["Overlay"]
-		local tSpellbook = PBM.spellbook
-		tSpellbook.now = 1
-		tSpellbook.max = math.ceil(tSpellbook.index / 16)
-		tOverlay.setText("Pages", "|cffffffff" .. tSpellbook.now .. "/" .. tSpellbook.max .. "|r")
-		if tSpellbook.now == tSpellbook.max then tOverlay.buttons[">"].doHide() else tOverlay.buttons[">"].doShow() end
-		tOverlay.buttons["<"].doHide()
-		tSpellbook.loading = false
-		tSpellbook:Show()
-		PBM._waitFor[sender] = nil
-		return
-	end
-
-	if waitFor == "SPELL" then
-		PBM.addSpell(msg, sender)
-		return
-	end
-end)
-
--- ════════════════════════════════════════════════════════════
 -- PUBLIC API  (called by PBM_MultibotPanel.lua buttons)
 -- ════════════════════════════════════════════════════════════
 
@@ -1309,7 +1240,6 @@ function PBM.OpenTalentWindow(botName)
 end
 
 --- Open the inventory window for a bot.
--- Sets waitFor state, sends "items" whisper to trigger bot response.
 function PBM.OpenInventoryWindow(botName)
 	if not botName or botName == "" then return end
 
@@ -1332,11 +1262,10 @@ function PBM.OpenInventoryWindow(botName)
 		PBM._waitFor[botName] = "BRIDGE_INVENTORY"
 		return
 	end
-	PBM.RequestLegacyInventory(botName)
+	PBM.InventoryFailed(botName)
 end
 
 --- Open the spellbook window for a bot.
--- Sets waitFor state, sends "spells" whisper to trigger bot response.
 function PBM.OpenSpellbookWindow(botName)
 	if not botName or botName == "" then return end
 

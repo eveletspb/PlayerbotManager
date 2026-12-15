@@ -1,8 +1,5 @@
 -- ============================================================
--- PBM_Bridge.lua | Optional mod-multibot-bridge transport
---
--- The bridge is optional. Until HELLO_ACK is received, PBM keeps
--- using the existing mod-playerbots chat-command transport.
+-- PBM_Bridge.lua | MBOT transport, negotiated at login
 -- ============================================================
 PBM = PBM or {}
 PBM.State = PBM.State or {}
@@ -257,7 +254,7 @@ function PBM.SendTalentBuild(botName, build)
         return true
     end
 
-    PBM.SendChatMessage("talents apply " .. build, "WHISPER", nil, botName)
+    DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Talent bridge unavailable")
     return false
 end
 
@@ -326,28 +323,14 @@ function PBM.ApplyTalentTemplate(botName, specName, wowSpec)
         end
     end
 
-    local function UseLegacy()
+    local function Unavailable()
         if talentTemplateRequests[key] ~= request then return end
-        request.writing = true
-        local pending = { name = specName, spec = wowSpec, done = Finish }
-        PBM.State.pickingPending[botName] = pending
-        PBM.SendToBot("talents switch 1", botName)
-        BridgeTimerAfter(0.4, function()
-            if PBM.State.pickingPending[botName] ~= pending then return end
-            PBM.SendToBot("talents spec " .. specName, botName)
-            PBM.AfterChatQueue(function()
-                BridgeTimerAfter(15, function()
-                    if PBM.State.pickingPending[botName] ~= pending then return end
-                    PBM.State.pickingPending[botName] = nil
-                    DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Talent spec timed out for " .. botName .. ". Try again.")
-                    Finish()
-                end)
-            end)
-        end)
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFAA00PBM:|r Talent template unavailable for " .. botName)
+        Finish()
     end
 
     if not PBM.BridgeHasCapability("TALENT_SPEC_APPLY_V1") then
-        UseLegacy()
+        Unavailable()
         return false
     end
 
@@ -364,7 +347,7 @@ function PBM.ApplyTalentTemplate(botName, specName, wowSpec)
         end
 
         if not selected then
-            UseLegacy()
+            Unavailable()
             return
         end
 
@@ -377,10 +360,10 @@ function PBM.ApplyTalentTemplate(botName, specName, wowSpec)
             end
             Finish()
         end)
-        if not applied then UseLegacy() end
-    end, UseLegacy)
+        if not applied then Unavailable() end
+    end, Unavailable)
 
-    if not sent then UseLegacy() end
+    if not sent then Unavailable() end
     return sent
 end
 
@@ -400,11 +383,12 @@ function PBM.BridgeRequestInventory(botName)
 
     local request = PBM.inventory and PBM.inventory.request
     local token = NextToken()
-    local payload = table.concat({ "INVENTORY", UrlEncode(botName), token }, FIELD_SEPARATOR)
+    local kind = PBM.BridgeHasCapability("PANEL_ACTION_V1") and "BAG_ITEMS" or "INVENTORY"
+    local payload = table.concat({ kind, UrlEncode(botName), token }, FIELD_SEPARATOR)
 
-    local function FallbackInventory()
+    local function InventoryFailed()
         if request and PBM.inventory.request ~= request then return end
-        PBM.RequestLegacyInventory(botName)
+        PBM.InventoryFailed(botName)
     end
 
     local function OnFrame(opcode, fields)
@@ -412,6 +396,15 @@ function PBM.BridgeRequestInventory(botName)
         if opcode ~= "ERR" and UrlDecode(fields[1]) ~= botName then return end
         if opcode == "INV_BEGIN" then
             PrepareBridgeInventory(UrlDecode(fields[1] or botName))
+        elseif opcode == "INV_SLOT" and #fields == 8 then
+            local id = fields[3]:match("^item:(%d+):")
+            if not id then return end
+            local label, link = GetItemInfo(fields[3])
+            local color = link and link:match("^|c%x%x%x%x%x%x%x%x") or "|cffffffff"
+            local line = color .. "|H" .. fields[3] .. "|h[" .. (label or id) .. "]|h|r"
+            if tonumber(fields[6]) > 1 then line = line .. "x" .. fields[6] end
+            if fields[8] == "1" then line = line .. " (soulbound)" end
+            PBM.addItem(PBM.inventory.frames.Items, line, {fields[4], fields[5], id, fields[6], fields[7]})
         elseif opcode == "INV_ITEM" then
             local line = UrlDecode(fields[3] or "")
             if PBM.inventory and PBM.inventory.frames and PBM.addItem then
@@ -424,15 +417,86 @@ function PBM.BridgeRequestInventory(botName)
             end
             if PBM._waitFor then PBM._waitFor[botName] = nil end
         elseif opcode == "ERR" then
-            FallbackInventory()
+            InventoryFailed()
         end
     end
 
-    local function OnTimeout()
-        FallbackInventory()
-    end
+    return PBM.BridgeSend("GET", payload, token, OnFrame, InventoryFailed)
+end
 
-    return PBM.BridgeSend("GET", payload, token, OnFrame, OnTimeout)
+function PBM.BridgeItemAction(name, action, item)
+    local ops = {s = "SELL", e = "EQUIP", u = "USE", give = "TRADE", destroy = "DESTROY"}
+    if not item.slot or not ops[action] or not PBM.BridgeHasCapability("PANEL_ACTION_V1") then
+        DEFAULT_CHAT_FRAME:AddMessage("PBM: missing item identity, refresh inventory")
+        return false
+    end
+    local token = NextToken()
+    local request = PBM.inventory.request
+    local payload = table.concat({"ITEM_" .. ops[action], name, token, unpack(item.slot)}, "~")
+    return PBM.BridgeSend("RUN", payload, token, function(op, fields)
+        if request ~= PBM.inventory.request or PBM.inventory.name ~= name then return end
+        if op ~= "INVENTORY_ITEM_" .. ops[action] or fields[1] ~= name or fields[3] ~= "OK" then
+            DEFAULT_CHAT_FRAME:AddMessage("PBM: " .. (fields[4] or "ITEM_FAILED"))
+        end
+        PBM.RefreshInventory(0.3)
+    end, function() DEFAULT_CHAT_FRAME:AddMessage("PBM: ITEM_TIMEOUT") end)
+end
+
+function PBM.BridgeRequestIgnoredSpells(name, callback, failed)
+    local token, names = NextToken(), {}
+    local function receive(op, fields)
+        if op == "ERR" or fields[1] ~= name then return failed() end
+        if op == "SB_ITEM" and fields[4] == "1" then
+            names[#names + 1] = GetSpellInfo(tonumber(fields[3])) or fields[3]
+        elseif op == "SB_END" then
+            callback(names)
+        end
+    end
+    return PBM.BridgeSend("GET", "SPELLBOOK~" .. UrlEncode(name) .. "~" .. token, token, receive, failed)
+end
+
+function PBM.RequestPanelBook(name, kind)
+    local book = PBM.spellbook
+    local request = book.request
+    local token = NextToken()
+    local glyphs = {}
+    local function receive(op, fields)
+        if fields[1] ~= name then return end
+        if kind == "glyphs" then
+            if PBM.awaitGlyphs ~= name or PBM.talent.name ~= name then return end
+            local slot = tonumber(fields[3])
+            if op == "GLYPHS_ITEM" and slot and slot >= 1 and slot <= 6 then
+                local frame = PBM.talent.frames.Tab4.frames["Socket" .. slot]
+                glyphs[slot] = {id = tonumber(fields[4]), type = frame.type}
+            elseif op == "GLYPHS_END" then
+                PBM.receivedGlyphs = PBM.receivedGlyphs or {}
+                PBM.receivedGlyphs[name] = glyphs
+                PBM.awaitGlyphs = nil
+                PBM.FillDefaultGlyphs()
+            end
+            return
+        end
+        if book.request ~= request or not request then return end
+        local overlay = book.frames.Overlay
+        if op == "SB_BEGIN" then
+            book.spells, book.index, book.name = {}, 0, name
+            PBM.spells[name] = {}
+            for index = 1, 16 do PBM.setSpell(index, nil, name) end
+            overlay.setText("Title", PBM.doReplace(PBM.info.spellbook, "NAME", name))
+        elseif op == "SB_ITEM" and tonumber(fields[3]) then
+            PBM.spells[name][fields[3]] = fields[4] ~= "1"
+            PBM.addSpell("|cff71d5ff|Hspell:" .. fields[3] .. "|h[Spell]|h|r", name)
+        elseif op == "SB_END" then
+            book.from, book.to, book.now, book.max = 1, 16, 1, math.max(1, math.ceil(book.index / 16))
+            overlay.setText("Pages", "1/" .. book.max)
+            overlay.buttons["<"].doHide()
+            if book.max == 1 then overlay.buttons[">"].doHide() else overlay.buttons[">"].doShow() end
+            book.loading, PBM._waitFor[name] = false, nil
+            book:Show()
+        end
+    end
+    local opcode = kind == "glyphs" and "GLYPHS" or "SPELLBOOK"
+    return PBM.BridgeSend("GET", opcode .. "~" .. name .. "~" .. token, token, receive)
 end
 
 local GEAR_SLOT_INDEX = {
@@ -612,6 +676,8 @@ function PBM.HandleBridgeMessage(message, sender)
     local opcode, payload = body:match("^([^~]+)~?(.*)$")
     if not opcode or #opcode > 24 then return true end
 
+    if PBM.PanelReply and PBM.PanelReply(opcode, payload) then return true end
+
     if opcode == "HELLO_ACK" then
         local fields = SplitFields(payload)
         if fields[1] ~= PBM.Bridge.protocolVersion then return true end
@@ -644,6 +710,22 @@ function PBM.HandleBridgeMessage(message, sender)
         return true
     end
 
+    if opcode:match("^INVENTORY_ITEM_") then
+        local fields = SplitFields(payload)
+        ResolvePending(fields[2], opcode, fields)
+        return true
+    end
+
+    if opcode:match("^SB_") or opcode:match("^GLYPHS_") then
+        local fields = SplitFields(payload)
+        local request = PBM.Bridge.pending[fields[2]]
+        if request then
+            if opcode:match("_END$") then PBM.Bridge.pending[fields[2]] = nil end
+            request.callback(opcode, fields)
+        end
+        return true
+    end
+
     if opcode == "STRATEGY_ACK" then
         local fields = SplitFields(payload)
         ResolvePending(fields[3], opcode, fields)
@@ -673,7 +755,7 @@ function PBM.HandleBridgeMessage(message, sender)
         return true
     end
 
-    if opcode == "INV_BEGIN" or opcode == "INV_ITEM" or opcode == "INV_END" then
+    if opcode == "INV_BEGIN" or opcode == "INV_SLOT" or opcode == "INV_ITEM" or opcode == "INV_END" then
         local fields = SplitFields(payload)
         local token = fields[2]
         local request = PBM.Bridge.pending[token]

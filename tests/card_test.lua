@@ -76,32 +76,13 @@ for _,frame in ipairs(frames) do
     if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame,6) end
 end
 assert(row.spec=='Fire')
--- Legacy applies only after the bot's Picking reply, including with the card closed.
+-- An unavailable bridge cannot commit the template, even after a whisper.
 PBM.Bridge.state='unavailable'
-PBM.ApplyTalentTemplate('Bot','frost','Frost')
+assert(not PBM.ApplyTalentTemplate('Bot','frost','Frost'))
 for _,frame in ipairs(frames) do
-    if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame,0.4) end
+    if frame.events.CHAT_MSG_WHISPER then frame.scripts.OnEvent(frame,'CHAT_MSG_WHISPER','Picking frost','Bot') end
 end
-assert(row.spec=='Fire')
-local core
-for _,frame in ipairs(frames) do if frame.events.CHAT_MSG_WHISPER then core=frame end end
--- An unrelated pending who read must not swallow the talent confirmation.
-PBM.State.strategyPending.Bot={extended=true,step=4}
-core.scripts.OnEvent(core,'CHAT_MSG_WHISPER','Picking fire','Bot')
-assert(row.spec=='Fire' and PBM.State.pickingPending.Bot)
-core.scripts.OnEvent(core,'CHAT_MSG_WHISPER','Picking frost','Bot')
-assert(row.spec=='Frost' and other.spec=='Arcane' and PBM.State.pickingPending.Bot==nil)
-PBM.State.strategyPending.Bot=nil
--- A silent legacy failure releases the pending template without changing saved data.
-row.spec='Fire'
-PBM.ApplyTalentTemplate('Bot','frost','Frost')
-for _,frame in ipairs(frames) do
-    if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame,0.4) end
-end
-for _,frame in ipairs(frames) do
-    if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame,15) end
-end
-assert(row.spec=='Fire' and PBM.State.pickingPending.Bot==nil)
+assert(row.spec=='Fire' and other.spec=='Arcane' and PBM.State.pickingPending.Bot==nil)
 PBM.QueryBotStrategies=query
 -- New reads supersede old reads. Once a write is sent, only the latest
 -- queued choice may follow it, after the write has completed.
@@ -175,4 +156,4 @@ receive('STATE_BEGIN',token..'~Bot~0~1')
 receive('STATE_ITEM',token..'~Bot~N~1~food')
 receive('STATE_END',token..'~Bot~0~1')
 assert(food.state and not loot.state and not card._specUserSet)
-print('PASS card: confirmed templates, row identity, rejected/time-out applies, legacy and toggle reconciliation')
+print('PASS card: confirmed templates, row identity, rejected/time-out applies, offline and toggle reconciliation')

@@ -80,24 +80,11 @@ function PBM.RequestRaidAttunements(action, code)
             end
         end)
     end
-    active.transport = "bridge"
-    active.sent = true
-    if PBM.BridgeSendRaidAttunements and PBM.BridgeSendRaidAttunements(action, code) then
-        if request == active then ArmReplyTimeout() end
-    else
-        active.transport = "chat"
-        active.sent = false
-        PBM.SendChatMessage(".ip attune raid " .. action .. (code and " " .. code or ""), "SAY", nil, nil, function()
-            if request ~= active then return false end
-            if active.stale or active.roster ~= roster or GetNumRaidMembers() == 0 or (write and not IsRaidLeader()) then
-                Finish("Raid changed. Refresh to try again.")
-                return false
-            end
-            active.sent = true
-            ArmReplyTimeout()
-            return true
-        end)
+    if not PBM.BridgeSendRaidAttunements(action, code) then
+        Finish("Raid attunements unavailable on this bridge.")
+        return false
     end
+    if request == active then ArmReplyTimeout() end
     return true
 end
 
@@ -164,7 +151,7 @@ end
 
 function PBM.HandleRaidAttunementFrame(transport, message)
     local active = request
-    if not active or not active.sent or active.transport ~= transport then return end
+    if not active or transport ~= "bridge" then return end
     local kind, payload = message:match("^(%u+) (.+)$")
     if kind == "BEGIN" then
         local action, count = payload:match("^(%l+) (%d+)$")
@@ -214,7 +201,6 @@ function PBM.HandleRaidAttunementFrame(transport, message)
     end
 end
 
-frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("RAID_ROSTER_UPDATE")
 frame:RegisterEvent("PARTY_LEADER_CHANGED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -223,20 +209,10 @@ frame:SetScript("OnEvent", function(_, event, message)
         if PBM.RefreshRaidAttunementButtons then PBM.RefreshRaidAttunementButtons() end
         return
     end
-    if event ~= "CHAT_MSG_SYSTEM" then
-        local changed = UpdateRoster(false)
-        if Visible() then
-            if PBM.RebuildGroupViewRoster then PBM.RebuildGroupViewRoster() end
-            if PBM.RefreshRaidAttunementButtons then PBM.RefreshRaidAttunementButtons() end
-            if changed and not request then PBM.RequestRaidAttunements("list") end
-        end
-        return
+    local changed = UpdateRoster(false)
+    if Visible() then
+        if PBM.RebuildGroupViewRoster then PBM.RebuildGroupViewRoster() end
+        if PBM.RefreshRaidAttunementButtons then PBM.RefreshRaidAttunementButtons() end
+        if changed and not request then PBM.RequestRaidAttunements("list") end
     end
-
-    local payload = message:match("^PBM_ATTUNE_V1 (.+)$")
-    if payload then PBM.HandleRaidAttunementFrame("chat", payload) end
-end)
-
-ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", function(_, _, message)
-    return Visible() and message:find("^PBM_ATTUNE_V1 ") ~= nil
 end)

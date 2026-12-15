@@ -7,7 +7,6 @@
 -- ============================================================
 PBM = PBM or {}
 
-local _origSend = SendChatMessage
 local _tokens   = 8    -- start full so first burst goes immediately
 local _queue    = {}
 
@@ -24,7 +23,7 @@ _throttleFrame:SetScript("OnUpdate", function(_, dt)
         if item.callback then
             item.callback()
         elseif not item.isCurrent or item.isCurrent() then
-            _origSend(item.msg, item.chatType, item.language, item.target)
+            PBM.SendPanelAction(item.msg, item.chatType, item.language, item.target)
             _tokens = _tokens - 1
         end
     end

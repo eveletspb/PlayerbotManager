@@ -21,7 +21,7 @@ DEFAULT_CHAT_FRAME = {AddMessage=function() end}
 dofile('PBM/PBM_Constants.lua')
 dofile('PBM/PBM_Bridge.lua')
 dofile('PBM/PBM_Core.lua')
-PBM.RequestLegacyInventory = function() end
+function GetSpellInfo(id) assert(id==123); return "Fireball" end
 PBM.SendToBot = function(msg, name) chat[#chat+1]={msg=msg, name=name} end
 PBM.AfterChatQueue = function(callback) callback() end
 local core
@@ -80,7 +80,7 @@ assert(applied and row.gs==0 and row.realGs==0 and rosterSlot.gs==0 and rosterSl
 for slot=1,PBM.GEAR_SLOTS do assert(row.ilvl[slot]==0 and row.ilvlLink[slot]=='') end
 -- Incomplete/malformed/error responses must not erase the previous valid snapshot.
 row.gs=200; row.realGs=4000
-for _,summary in ipairs({'', '~invalid~0', '~-1~0'}) do
+for index,summary in ipairs({'', '~invalid~0', '~-1~0'}) do
     _,token=PBM.BridgeRequestGear('Bot',applyGear)
     receive('GEAR_BEGIN','Bot~'..token)
     if summary~='' then receive('GEAR_SUMMARY','Bot~'..token..summary) end
@@ -116,6 +116,7 @@ end
 local before=#sent
 PBM.BridgeRequestInventory('Бот')
 assert(sent[#sent]:find('GET~INVENTORY~Бот~',1,true))
+receive('INV_END','Бот~'..tokenFor('INVENTORY'))
 PBM.BridgeRequestDetail('Бот',function() end)
 assert(sent[#sent]:find('GET~DETAIL~Бот~',1,true))
 PBM.BridgeRequestTalentSpecs('Бот',function() end)
@@ -135,9 +136,13 @@ local pending=PBM.State.strategyPending.Bot
 receive('STATS_RESULT',tokenFor('STATS')..'~Bot~80~1~2~3~4~20~100~0~100')
 assert(applied.stats and not applied.detail and PBM.State.strategyPending.Bot==pending)
 receive('DETAIL_RESULT',tokenFor('DETAIL')..'~Bot~Human~Male~Mage~80~0~0~71~200')
-assert(applied.detail and pending.step==5 and chat[#chat].msg=='ss ?')
-core.scripts.OnEvent(core,'CHAT_MSG_WHISPER','Ignored spell list: [Fireball]','Bot')
-assert(PBM.State.strategyPending.Bot==nil)
+assert(applied.detail and tokenFor('SPELLBOOK'))
+local key='Bot~'..tokenFor('SPELLBOOK')
+receive('SB_BEGIN',key)
+receive('SB_ITEM',key..'~123~1')
+receive('SB_ITEM',key..'~124~0')
+receive('SB_END',key)
+assert(PBM.State.strategyPending.Bot==nil and PBM.State.ignoredSpells.Bot[1]=='Fireball' and #PBM.State.ignoredSpells.Bot==1)
 
 -- A reused class menu must not receive the previous bot's state.
 local updates=0
@@ -161,18 +166,12 @@ assert(PBM.State.strategyPending.B==current and updates==2)
 state('B',tokenFor('STATE'))
 assert(updates==4)
 
--- Empty bridge stats fall back to the same sequential legacy chain.
+-- An incomplete response cannot restart the query over chat.
 menu.botName='Bot'; applied={}
 PBM.QueryBotStrategies('Bot',menu,true)
 state('Bot',tokenFor('STATE'))
 receive('STATS_RESULT',tokenFor('STATS')..'~')
-assert(chat[#chat].msg=='stats')
-core.scripts.OnEvent(core,'CHAT_MSG_WHISPER','Bag, 4/20 Dur 100','Bot')
-assert(tokenFor('DETAIL'))
-receive('DETAIL_RESULT',tokenFor('DETAIL')..'~')
-assert(chat[#chat].msg=='who')
-core.scripts.OnEvent(core,'CHAT_MSG_WHISPER','Bot (80 lvl)','Bot')
-assert(chat[#chat].msg=='ss ?')
+assert(not PBM.State.strategyPending.Bot and #chat==0)
 
 local frameCount=#frames
 for _=1,100 do

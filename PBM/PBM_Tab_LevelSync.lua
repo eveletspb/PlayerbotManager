@@ -2,7 +2,7 @@ PBM = PBM or {}
 
 -- ── LevelSync tab panel ────────────────────────────────────────
 -- Completely self-contained: no external LevelSync addon required.
--- Communicates with mod-levelsync via WoW chat commands (.levelsync <cmd>).
+-- Requests LevelSync actions via MBOT. Parse system responses from mod-levelsync.
 -- Captures and parses CHAT_MSG_SYSTEM responses using a state machine
 -- (300 ms commit-delay, multi-line block collection).
 -- Called from PBM_TopTabs.lua:BuildBottomTabs as:
