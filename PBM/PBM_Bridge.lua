@@ -120,13 +120,13 @@ function PBM.BridgeHasCapability(capability)
     return PBM.BridgeIsAvailable() and PBM.Bridge.capabilities[capability] == true
 end
 
-function PBM.BridgeSend(opcode, payload, token, callback, onTimeout)
+function PBM.BridgeSend(opcode, payload, token, callback, onTimeout, timeoutSeconds)
     if not PBM.BridgeIsAvailable() then return false end
     token = token or NextToken()
     if callback then
         local request = { callback = callback, onTimeout = onTimeout }
         PBM.Bridge.pending[token] = request
-        BridgeTimerAfter(5, function()
+        BridgeTimerAfter(timeoutSeconds or 5, function()
             if PBM.Bridge.pending[token] == request then
                 PBM.Bridge.pending[token] = nil
                 if request.onTimeout then request.onTimeout() end
@@ -167,6 +167,8 @@ end
 
 function PBM.BridgeSendStrategy(botName, stateScope, changes, callback)
     if not PBM.BridgeHasCapability("STRATEGY_MUTATION_V1") then return false end
+    -- Deferred stone ACKs can include a demon summon and the enchant cast.
+    local stone = stateScope == "N" and (changes == "+firestone" or changes == "+spellstone")
     local token = NextToken()
     local payload = table.concat({
         "STRATEGY", "BOT", UrlEncode(botName), token, stateScope, UrlEncode(changes),
@@ -175,7 +177,8 @@ function PBM.BridgeSendStrategy(botName, stateScope, changes, callback)
     local function OnResult(opcode, fields)
         if opcode == "STRATEGY_ACK" then
             local reason = UrlDecode(fields[8] or "")
-            local ok = reason == "OK"
+            local ok = (reason == "OK" or (stone and reason == "APPLIED"))
+                and fields[5] == "1" and fields[6] == "1" and fields[7] == "0"
             if callback then callback(ok, reason, fields) end
         elseif opcode == "ERR" and callback then
             callback(false, UrlDecode(fields[4] or fields[3] or "BRIDGE_ERROR"), fields)
@@ -184,7 +187,7 @@ function PBM.BridgeSendStrategy(botName, stateScope, changes, callback)
 
     return PBM.BridgeSend("RUN", payload, token, OnResult, function()
         if callback then callback(false, "TIMEOUT") end
-    end)
+    end, stone and 17 or nil)
 end
 
 function PBM.BridgeGetBotState(botName, callback)

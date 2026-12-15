@@ -800,7 +800,9 @@ function PBM.OpenWarlockMenu(row)
                         end
                     elseif stratType == "nc" then
                         for _, e in ipairs(petList)   do if activeSet[e.cmd] then IconOn(e.btn) end end
-                        for _, e in ipairs(stoneList) do if activeSet[e.cmd] then IconOn(e.btn) end end
+                        for _, e in ipairs(stoneList) do
+                            if activeSet[e.cmd] then IconOn(e.btn) else IconOff(e.btn) end
+                        end
                         for _, e in ipairs(ssList)    do if activeSet[e.cmd] then IconOn(e.btn) end end
                     end
                 end

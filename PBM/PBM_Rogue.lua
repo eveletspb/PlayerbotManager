@@ -178,15 +178,15 @@ function PBM.OpenRogueMenu(row)
 
         local treeAsBtn = MakeTreeBtn(col1X + ICON_OFF, specIconY,
             "Interface\\Icons\\Ability_Rogue_Eviscerate", function()
-            GameTooltip:SetText("|cffffcc00Assassination|r |cff999999- |r|cffFFF569melee|r |cffee4433CO|r")
+            GameTooltip:SetText("|cffffcc00Assassination|r |cff999999- |r|cffFFF569assassin|r |cffee4433CO|r")
             GameTooltip:AddLine("|cffffcc00Assassination DoT specialization|r", 1, 1, 1)
-            GameTooltip:AddLine("|cffFF4444Mutually exclusive with Combat, Subtlety.|r", 1, 1, 1)
+            GameTooltip:AddLine("|cffFF4444Shares the melee strategy with Subtlety.|r", 1, 1, 1)
         end)
         LichborneRogueMenu.treeAsBtn = treeAsBtn
 
         local treeCombatBtn = MakeTreeBtn(col2X + ICON_OFF, specIconY,
             "Interface\\Icons\\Ability_BackStab", function()
-            GameTooltip:SetText("|cffffcc00Combat|r |cff999999- |r|cffFFF569dps|r |cffee4433CO|r")
+            GameTooltip:SetText("|cffffcc00Combat|r |cff999999- |r|cffFFF569combat|r |cffee4433CO|r")
             GameTooltip:AddLine("|cffffcc00Combat sustained DPS|r", 1, 1, 1)
             GameTooltip:AddLine("|cffFF4444Mutually exclusive with Assassination, Subtlety.|r", 1, 1, 1)
         end)
@@ -194,9 +194,9 @@ function PBM.OpenRogueMenu(row)
 
         local treeSubtletyBtn = MakeTreeBtn(col3X + ICON_OFF, specIconY,
             "Interface\\Icons\\Ability_Stealth", function()
-            GameTooltip:SetText("|cffffcc00Subtlety|r |cff999999- |r|cffFFF569melee|r |cffee4433CO|r")
-            GameTooltip:AddLine("|cffffcc00Subtlety burst from Stealth|r", 1, 1, 1)
-            GameTooltip:AddLine("|cffFF4444Mutually exclusive with Assassination, Combat.|r", 1, 1, 1)
+            GameTooltip:SetText("|cffffcc00Subtlety|r |cff999999- |r|cffFFF569assassin|r |cffee4433CO|r")
+            GameTooltip:AddLine("|cffffcc00Subtlety uses the Assassination strategy.|r", 1, 1, 1)
+            GameTooltip:AddLine("|cffFF4444Mutually exclusive with Combat.|r", 1, 1, 1)
         end)
         LichborneRogueMenu.treeSubtletyBtn = treeSubtletyBtn
 
@@ -205,7 +205,7 @@ function PBM.OpenRogueMenu(row)
 
         local treeDpsBtn = MakeTreeBtn(dpsHdrX, dpsIconY,
             "Interface\\Icons\\inv_sword_27", function()
-            GameTooltip:SetText("|cffffcc00Dps|r |cff999999- |r|cffFFF569dps|r |cffee4433CO|r")
+            GameTooltip:SetText("|cffffcc00Dps|r |cff999999- |r|cffFFF569combat|r |cffee4433CO|r")
             GameTooltip:AddLine("|cffffcc00Single-target DPS mode|r", 1, 1, 1)
             GameTooltip:AddLine("Uses the standard Combat rotation", 1, 1, 1)
             GameTooltip:AddLine("on the current target.", 1, 1, 1)
@@ -214,7 +214,7 @@ function PBM.OpenRogueMenu(row)
 
         local treeMeleeBtn = MakeTreeBtn(dpsHdrX + 30, dpsIconY,
             "Interface\\Icons\\inv_sword_35", function()
-            GameTooltip:SetText("|cffffcc00Melee|r |cff999999- |r|cffFFF569melee|r |cffee4433CO|r")
+            GameTooltip:SetText("|cffffcc00Melee|r |cff999999- |r|cffFFF569assassin|r |cffee4433CO|r")
             GameTooltip:AddLine("|cffffcc00Melee DPS mode|r", 1, 1, 1)
             GameTooltip:AddLine("Core melee attack mode for", 1, 1, 1)
             GameTooltip:AddLine("Assassination and Subtlety.", 1, 1, 1)
@@ -287,27 +287,29 @@ function PBM.OpenRogueMenu(row)
                 if btn.icon then btn.icon:SetDesaturated(true) end
             end
 
-            -- Spec radio (mutually exclusive CO)
-            local specList = {
-                { cmd="melee", btn=treeAsBtn       },
-                { cmd="dps",   btn=treeCombatBtn   },
-                { cmd="melee", btn=treeSubtletyBtn },
+            -- AiFactory uses assassin for both Assassination and Subtlety.
+            -- The server's "dps" alias follows talents, not the selected Combat button.
+            local modes = {
+                assassin = { treeAsBtn, treeSubtletyBtn, treeMeleeBtn },
+                combat = { treeCombatBtn, treeDpsBtn },
             }
-            for _, entry in ipairs(specList) do
-                local btn = entry.btn
-                local cmd = entry.cmd
-                btn:SetScript("OnClick", function()
-                    local bot = LichborneRogueMenu.botName or ""
-                    LichborneRogueMenu._specUserSet = true
-                    if btn.state then
-                        PBM.SendToBot("co -" .. cmd .. ",?", bot); IconOff(btn)
-                    else
-                        PBM.SendToBot("co +" .. cmd .. ",?", bot); IconOn(btn)
-                        for _, other in ipairs(specList) do
-                            if other.btn ~= btn then IconOff(other.btn) end
-                        end
+            local function SyncModes(activeSet)
+                for cmd, buttons in pairs(modes) do
+                    for _, btn in ipairs(buttons) do
+                        if activeSet[cmd] then IconOn(btn) else IconOff(btn) end
                     end
-                end)
+                end
+            end
+            for cmd, buttons in pairs(modes) do
+                for _, btn in ipairs(buttons) do
+                    btn:SetScript("OnClick", function()
+                        local enable = not btn.state
+                        LichborneRogueMenu._specUserSet = true
+                        PBM.SendToBot((enable and "co +" or "co -") .. cmd .. ",?", LichborneRogueMenu.botName)
+                        SyncModes({ [cmd] = enable })
+                        if enable and btn == treeDpsBtn then IconOff(treeStealthedBtn) end
+                    end)
+                end
             end
 
             -- TankAssist exclusive trio
@@ -343,29 +345,6 @@ function PBM.OpenRogueMenu(row)
                 else
                     PBM.SendToBot("co +aoe,?", bot); IconOn(treeDpsAoeBtn)
                     IconOff(treeTankAssistBtn); IconOff(treeDpsAssistBtn); IconOff(treeStealthedBtn)
-                end
-            end)
-
-            -- Melee (independent CO)
-            treeMeleeBtn:SetScript("OnClick", function()
-                local bot = LichborneRogueMenu.botName or ""
-                LichborneRogueMenu._specUserSet = true
-                if treeMeleeBtn.state then
-                    PBM.SendToBot("co -melee,?", bot); IconOff(treeMeleeBtn)
-                else
-                    PBM.SendToBot("co +melee,?", bot); IconOn(treeMeleeBtn)
-                end
-            end)
-
-            -- Dps: clears Stealthed
-            treeDpsBtn:SetScript("OnClick", function()
-                local bot = LichborneRogueMenu.botName or ""
-                LichborneRogueMenu._specUserSet = true
-                if treeDpsBtn.state then
-                    PBM.SendToBot("co -dps,?", bot); IconOff(treeDpsBtn)
-                else
-                    PBM.SendToBot("co +dps,?", bot); IconOn(treeDpsBtn)
-                    IconOff(treeStealthedBtn)
                 end
             end)
 
@@ -420,16 +399,11 @@ function PBM.OpenRogueMenu(row)
                 if _baseSU then _baseSU(stratType, activeSet) end
                 if not LichborneRogueMenu._specUserSet then
                     if stratType == "co" then
-                        -- Specs: full two-way
-                        if activeSet["melee"] then IconOn(treeAsBtn)       else IconOff(treeAsBtn)       end
-                        if activeSet["dps"]   then IconOn(treeCombatBtn)   else IconOff(treeCombatBtn)   end
-                        if activeSet["melee"] then IconOn(treeSubtletyBtn) else IconOff(treeSubtletyBtn) end
+                        SyncModes(activeSet)
                         -- Combat: full two-way
                         if activeSet["tank assist"] then IconOn(treeTankAssistBtn) else IconOff(treeTankAssistBtn) end
                         if activeSet["dps assist"]  then IconOn(treeDpsAssistBtn)  else IconOff(treeDpsAssistBtn)  end
                         if activeSet["aoe"]         then IconOn(treeDpsAoeBtn)     else IconOff(treeDpsAoeBtn)     end
-                        if activeSet["dps"]         then IconOn(treeDpsBtn)        else IconOff(treeDpsBtn)        end
-                        if activeSet["melee"]       then IconOn(treeMeleeBtn)      else IconOff(treeMeleeBtn)      end
                         if activeSet["stealth"]     then IconOn(treeStealthBtn)    else IconOff(treeStealthBtn)    end
                         if activeSet["stealthed"]   then IconOn(treeStealthedBtn)  else IconOff(treeStealthedBtn)  end
                         if activeSet["boost"]       then IconOn(treeBoostBtn)      else IconOff(treeBoostBtn)      end
